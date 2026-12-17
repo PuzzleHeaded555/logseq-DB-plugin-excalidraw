@@ -22,7 +22,7 @@ const getAllPages = async (): Promise<IPageWithDrawing[]> => {
 
   const theme = await logseq.App.getStateFromStore<Theme>('ui/theme')
   const promises = pages.map(async (page) => {
-    const { excalidrawData, rawBlocks } = await getExcalidrawInfoFromPage(page.name)
+    const { excalidrawData, rawBlocks, meta } = await getExcalidrawInfoFromPage(page.originalName ?? page.name)
     const svg = await exportToSvg({
       elements: excalidrawData?.elements ?? [],
       // appState: ,
@@ -46,14 +46,12 @@ const getAllPages = async (): Promise<IPageWithDrawing[]> => {
       svg.style.height = PREVIEW_WINDOW.height + 'px'
     }
 
-    const firstBlock = rawBlocks?.[0]
-    const drawAlias = firstBlock?.properties?.excalidrawPluginAlias
-    const drawTag = firstBlock?.properties?.excalidrawPluginTag
     return {
       ...page,
+      drawAlias: meta.alias,
+      drawTag: meta.tag,
+      drawPropertyTarget: meta.propertyTarget,
       drawSvg: svg,
-      drawAlias,
-      drawTag,
       drawRawBlocks: rawBlocks,
     }
   })

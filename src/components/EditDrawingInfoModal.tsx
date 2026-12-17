@@ -58,7 +58,8 @@ const EditDrawingInfoModal: React.FC<{
     }
 
     if (!drawingData) return;
-    const { uuid } = drawingData.drawRawBlocks[0];
+    const uuid = drawingData.drawPropertyTarget ?? drawingData.drawRawBlocks[0]?.uuid;
+    if (!uuid) return;
     if (type === EditTypeEnum.Name) {
       if (_name?.length === 0) {
         return toast({ title: "Name is required", variant: "destructive" });

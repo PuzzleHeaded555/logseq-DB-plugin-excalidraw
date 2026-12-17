@@ -36,6 +36,8 @@ export type IPageWithDrawing = PageEntity & {
   drawAlias?: string
   drawTag?: string
   drawRawBlocks: BlockEntity[]
+  /** block/page uuid that holds alias/tag properties */
+  drawPropertyTarget?: string
 }
 
 const DrawingCard: React.FC<{

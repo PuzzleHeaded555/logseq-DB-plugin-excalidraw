@@ -15,7 +15,7 @@ import { getExcalidrawLibraryItems, updateExcalidrawLibraryItems } from '@/boots
 import { Input } from '@/components/ui/input'
 import { useToast } from '@/components/ui/use-toast'
 import useSlides from '@/hook/useSlides'
-import { cn, genBlockData, getExcalidrawInfoFromPage, getLangCode, getMinimalAppState } from '@/lib/utils'
+import { cn, getExcalidrawInfoFromPage, getLangCode, getMinimalAppState, saveExcalidrawDataToPage } from '@/lib/utils'
 import getI18N from '@/locales'
 import type { ExcalidrawData, PluginSettings } from '@/type'
 
@@ -43,7 +43,6 @@ const Editor: React.FC<
   const [excalidrawData, setExcalidrawData] = useState<ExcalidrawData>()
   const [libraryItems, setLibraryItems] = useState<LibraryItems>()
   const [theme, setTheme] = useState<Theme>()
-  const blockUUIDRef = useRef<string>()
   const pagePropertyBlockUUIDRef = useRef<string>()
   const currentExcalidrawDataRef = useRef<ExcalidrawData>()
   // const [currentExcalidrawData, setCurrentExcalidrawData] = useState<ExcalidrawData>()
@@ -103,20 +102,24 @@ const Editor: React.FC<
       duration: 0,
     })
     setTimeout(async () => {
-      if (currentExcalidrawDataRef.current && blockUUIDRef.current) {
+      if (currentExcalidrawDataRef.current) {
         console.log('[faiz:] === start save')
         const { elements, appState, files } = currentExcalidrawDataRef.current
-        const blockData = genBlockData({
-          ...excalidrawData,
-          elements,
-          appState: getMinimalAppState(appState!),
-          files,
-        })
-        await logseq.Editor.updateBlock(blockUUIDRef.current, blockData)
+        try {
+          await saveExcalidrawDataToPage(pageName, {
+            ...excalidrawData,
+            elements,
+            appState: getMinimalAppState(appState!),
+            files,
+          })
+        } catch (error) {
+          console.error('[excalidraw] save failed', error)
+          logseq.UI.showMsg('Excalidraw: failed to save drawing', 'error')
+        }
         console.log('[faiz:] === end save')
-        dismiss()
-        onClose?.()
       }
+      dismiss()
+      onClose?.()
     }, WAIT + 100)
   }
 
@@ -137,12 +140,9 @@ const Editor: React.FC<
   useEffect(() => {
     getExcalidrawInfoFromPage(pageName).then((data) => {
       setExcalidrawData(data?.excalidrawData)
-      blockUUIDRef.current = data?.block?.uuid
-
-      const firstBlock = data?.rawBlocks?.[0]
-      pagePropertyBlockUUIDRef.current = firstBlock?.uuid
-      setAliasName(firstBlock.properties?.excalidrawPluginAlias || '')
-      setTag(firstBlock.properties?.excalidrawPluginTag?.toLowerCase?.() || '')
+      pagePropertyBlockUUIDRef.current = data?.meta?.propertyTarget
+      setAliasName(data?.meta?.alias || '')
+      setTag(data?.meta?.tag || '')
     })
   }, [pageName])
   // initialize library items
