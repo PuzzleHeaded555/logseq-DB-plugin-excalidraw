@@ -2,7 +2,7 @@ import { exportToSvg } from '@excalidraw/excalidraw'
 
 import type { Theme } from '@/components/Editor'
 import { NEW_FILE_EXCALIDRAW_DATA } from '@/lib/constants'
-import { getExcalidrawInfoFromPage, getPageDisplayName } from '@/lib/utils'
+import { getBlockText, getExcalidrawInfoFromPage, getPageDisplayName } from '@/lib/utils'
 import getI18N from '@/locales'
 import type { ExcalidrawData } from '@/type'
 
@@ -35,6 +35,94 @@ export const insertSVG = async (containerId: string, svg?: SVGSVGElement, excali
 
 const escapeHtml = (text: string) =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
+const MIN_WIDTH = 100
+
+/**
+ * Store the width as the 3rd macro argument: {{renderer excalidraw, page-name, 480}}
+ * width === null removes it (back to natural size).
+ */
+const persistWidth = async (blockUuid: string, pageName: string, width: number | null) => {
+  const block = await logseq.Editor.getBlock(blockUuid)
+  const text = getBlockText(block)
+  if (!block || !text) return
+  const macroRe = /\{\{renderer\s+excalidraw\s*,\s*([^,}]+?)\s*(?:,[^}]*)?\}\}/g
+  let replaced = false
+  const newText = text.replace(macroRe, (match, name: string) => {
+    if (replaced || name.trim() !== pageName.trim()) return match
+    replaced = true
+    return width === null
+      ? `{{renderer excalidraw, ${name.trim()}}}`
+      : `{{renderer excalidraw, ${name.trim()}, ${Math.round(width)}}}`
+  })
+  if (replaced && newText !== text) await logseq.Editor.updateBlock(blockUuid, newText)
+}
+
+/**
+ * Drag handle on the right edge, like Logseq image resizing. Double click resets to natural size.
+ */
+const attachResizer = (
+  containerId: string,
+  blockUuid: string,
+  pageName: string,
+  width: number | null,
+  attempt = 0,
+) => {
+  const doc = parent.document
+  const container = doc.getElementById(containerId) as HTMLElement | null
+  const handle = container?.querySelector<HTMLElement>('.excalidraw-resize-handle')
+  if (!container || !handle) {
+    if (attempt < 20) setTimeout(() => attachResizer(containerId, blockUuid, pageName, width, attempt + 1), 50)
+    return
+  }
+  if (handle.dataset.bound) return
+  handle.dataset.bound = 'true'
+  // in case the host sanitized the template's inline style
+  if (width && !container.style.width) {
+    container.style.width = `${width}px`
+    container.dataset.width = String(width)
+  }
+
+  const stop = (e: Event) => {
+    e.preventDefault()
+    e.stopPropagation()
+  }
+  handle.addEventListener('click', stop)
+  handle.addEventListener('dblclick', (e) => {
+    stop(e)
+    container.style.removeProperty('width')
+    delete container.dataset.width
+    persistWidth(blockUuid, pageName, null)
+  })
+  handle.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return
+    stop(e)
+    const startX = e.clientX
+    const startWidth = container.getBoundingClientRect().width
+    const maxWidth = container.parentElement?.getBoundingClientRect().width || Infinity
+    let width = startWidth
+    container.dataset.width = String(Math.round(startWidth))
+    container.classList.add('excalidraw-resizing')
+    doc.body.style.cursor = 'ew-resize'
+
+    const onMove = (ev: MouseEvent) => {
+      ev.preventDefault()
+      width = Math.min(Math.max(startWidth + ev.clientX - startX, MIN_WIDTH), maxWidth)
+      container.style.width = `${width}px`
+      container.dataset.width = String(Math.round(width))
+    }
+    const onUp = (ev: MouseEvent) => {
+      stop(ev)
+      doc.removeEventListener('mousemove', onMove)
+      doc.removeEventListener('mouseup', onUp, true)
+      container.classList.remove('excalidraw-resizing')
+      doc.body.style.cursor = ''
+      if (Math.abs(width - startWidth) >= 1) persistWidth(blockUuid, pageName, width)
+    }
+    doc.addEventListener('mousemove', onMove)
+    doc.addEventListener('mouseup', onUp, true)
+  })
+}
 
 const bootRenderBlockImage = () => {
   const { preview: i18nPreview } = getI18N()
@@ -70,6 +158,9 @@ const bootRenderBlockImage = () => {
 
       const { elements, appState, files } = excalidrawData
       const id = `excalidraw-${pageName}-${slot}`
+      const widthArg = Number.parseFloat(args?.[2] ?? '')
+      const width = Number.isFinite(widthArg) && widthArg > 0 ? Math.max(widthArg, MIN_WIDTH) : null
+      const widthAttrs = width ? ` data-width="${width}" style="width: ${width}px"` : ''
 
       const isNewFile = elements?.length === 0 && appState === undefined
       const theme = await logseq.App.getStateFromStore<Theme>('ui/theme')
@@ -96,7 +187,8 @@ const bootRenderBlockImage = () => {
         key: `excalidraw-${slot}`,
         slot,
         reset: true,
-        template: `<div id="${id}" class="excalidraw-container">
+        template: `<div id="${id}" class="excalidraw-container"${widthAttrs}>
+            <div class="excalidraw-resize-handle" title="Drag to resize, double-click to reset"></div>
             <div class="excalidraw-toolbar-container">
               <a data-on-click="navPage" class="excalidraw-title" data-page-name="${pageTitle}" title="${showTitle}">${showTitle}</a>
               <div class="excalidraw-toolbar">
@@ -118,6 +210,7 @@ const bootRenderBlockImage = () => {
       })
 
       insertSVG(id, svg)
+      attachResizer(id, uuid, pageName, width)
     } else if (slotType === 'excalidraw-menu') {
       logseq.provideUI({
         key: `excalidraw-${slot}`,
@@ -132,6 +225,35 @@ const bootRenderBlockImage = () => {
   .excalidraw-container {
     position: relative;
     line-height: 0;
+    display: inline-block;
+    max-width: 100%;
+  }
+  .excalidraw-container[data-width] .excalidraw-svg {
+    width: 100% !important;
+    height: auto;
+  }
+  .excalidraw-resize-handle {
+    position: absolute;
+    top: 50%;
+    right: -3px;
+    transform: translateY(-50%);
+    width: 6px;
+    height: 48px;
+    max-height: 60%;
+    border-radius: 3px;
+    background: var(--ls-block-bullet-border-color, #888);
+    cursor: ew-resize;
+    opacity: 0;
+    z-index: 2;
+    transition: opacity 0.2s ease-in-out;
+  }
+  .excalidraw-container:hover .excalidraw-resize-handle,
+  .excalidraw-container.excalidraw-resizing .excalidraw-resize-handle {
+    opacity: 0.8;
+  }
+  .excalidraw-container.excalidraw-resizing .excalidraw-svg {
+    user-select: none;
+    pointer-events: none;
   }
   .excalidraw-container:hover .excalidraw-toolbar-container {
     opacity: 1;
