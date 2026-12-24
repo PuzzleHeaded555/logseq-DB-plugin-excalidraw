@@ -4,7 +4,8 @@
   "main": "dist/index.html",
   "logseq": {
     "id": "logseq-plugin-excalidraw",
-    "icon": "logo.png"
+    "icon": "logo.png",
+    "supportsDB": true
   },
   "scripts": {
     "dev": "vite",

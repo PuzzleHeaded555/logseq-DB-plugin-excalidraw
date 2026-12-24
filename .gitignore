@@ -3,3 +3,7 @@ node_modules
 dist
 dist-ssr
 *.local
+
+# Local Claude Code skills and settings (not committed)
+.claude/
+/CLAUDE.md

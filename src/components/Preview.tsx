@@ -2,7 +2,7 @@ import { exportToSvg } from '@excalidraw/excalidraw'
 import React, { useEffect, useRef } from 'react'
 import { AiFillCloseCircle } from 'react-icons/ai'
 
-import { getExcalidrawInfoFromPage } from '@/lib/utils'
+import { createLoadErrorSvg, getExcalidrawInfoFromPage } from '@/lib/utils'
 
 import type { Theme } from './Editor'
 
@@ -11,16 +11,19 @@ const Preview: React.FC<React.PropsWithChildren<{ pageName: string }>> = ({ page
 
   useEffect(() => {
     if (pageName) {
-      getExcalidrawInfoFromPage(pageName).then(async ({ excalidrawData }) => {
+      getExcalidrawInfoFromPage(pageName).then(async ({ excalidrawData, status }) => {
         const theme = await logseq.App.getStateFromStore<Theme>('ui/theme')
-        const svg = await exportToSvg({
-          elements: excalidrawData?.elements ?? [],
-          appState: {
-            ...(excalidrawData?.appState ?? {}),
-            exportWithDarkMode: theme === 'dark',
-          },
-          files: excalidrawData?.files ?? null,
-        })
+        const svg =
+          status !== 'ok'
+            ? createLoadErrorSvg(status)
+            : await exportToSvg({
+                elements: excalidrawData?.elements ?? [],
+                appState: {
+                  ...(excalidrawData?.appState ?? {}),
+                  exportWithDarkMode: theme === 'dark',
+                },
+                files: excalidrawData?.files ?? null,
+              })
         const width = Number(svg.getAttribute('width')) || 100
         const height = Number(svg.getAttribute('height')) || 80
         if (containerRef?.current) {

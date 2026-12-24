@@ -15,7 +15,15 @@ import { getExcalidrawLibraryItems, updateExcalidrawLibraryItems } from '@/boots
 import { Input } from '@/components/ui/input'
 import { useToast } from '@/components/ui/use-toast'
 import useSlides from '@/hook/useSlides'
-import { cn, getExcalidrawInfoFromPage, getLangCode, getMinimalAppState, saveExcalidrawDataToPage } from '@/lib/utils'
+import {
+  cn,
+  type DrawingLoadStatus,
+  getExcalidrawInfoFromPage,
+  getLangCode,
+  getMinimalAppState,
+  saveExcalidrawDataToPage,
+  UnsafeSaveError,
+} from '@/lib/utils'
 import getI18N from '@/locales'
 import type { ExcalidrawData, PluginSettings } from '@/type'
 
@@ -52,6 +60,12 @@ const Editor: React.FC<
   const [slidesModeEnabled, setSlidesModeEnabled] = useState(false)
   const [showSlidesPreview, setShowSlidesPreview] = useState(true)
   const [showSlidesOverview, setShowSlidesOverview] = useState(false)
+
+  // status of the stored drawing data when the editor opened
+  const [loadStatus, setLoadStatus] = useState<DrawingLoadStatus>()
+  // the user chose to open an empty drawing although the stored data could not be read
+  const [confirmedNextToUnreadable, setConfirmedNextToUnreadable] = useState(false)
+  const confirmedNextToUnreadableRef = useRef(false)
 
   const [aliasName, setAliasName] = useState<string>()
   const [tag, setTag] = useState<string>()
@@ -106,15 +120,22 @@ const Editor: React.FC<
         console.log('[faiz:] === start save')
         const { elements, appState, files } = currentExcalidrawDataRef.current
         try {
-          await saveExcalidrawDataToPage(pageName, {
-            ...excalidrawData,
-            elements,
-            appState: getMinimalAppState(appState!),
-            files,
-          })
+          await saveExcalidrawDataToPage(
+            pageName,
+            {
+              ...excalidrawData,
+              elements,
+              appState: getMinimalAppState(appState!),
+              files,
+            },
+            { confirmedNextToUnreadable: confirmedNextToUnreadableRef.current },
+          )
         } catch (error) {
+          // keep the editor open so the drawing is not lost; the user can retry or export
           console.error('[excalidraw] save failed', error)
-          logseq.UI.showMsg('Excalidraw: failed to save drawing', 'error')
+          dismiss()
+          logseq.UI.showMsg(error instanceof UnsafeSaveError ? i18nEditor.saveRefused : i18nEditor.saveFailed, 'error')
+          return
         }
         console.log('[faiz:] === end save')
       }
@@ -140,11 +161,19 @@ const Editor: React.FC<
   useEffect(() => {
     getExcalidrawInfoFromPage(pageName).then((data) => {
       setExcalidrawData(data?.excalidrawData)
+      setLoadStatus(data?.status)
       pagePropertyBlockUUIDRef.current = data?.meta?.propertyTarget
       setAliasName(data?.meta?.alias || '')
       setTag(data?.meta?.tag || '')
     })
   }, [pageName])
+  const onOpenAnyway = () => {
+    confirmedNextToUnreadableRef.current = true
+    setConfirmedNextToUnreadable(true)
+  }
+  const showLoadError = loadStatus !== undefined && loadStatus !== 'ok' && !confirmedNextToUnreadable
+  const i18nLoadError = i18nEditor.loadError
+
   // initialize library items
   useEffect(() => {
     getExcalidrawLibraryItems().then((items) => {
@@ -158,7 +187,49 @@ const Editor: React.FC<
 
   return (
     <div className={cn('w-screen h-screen pt-5 relative', theme === 'dark' ? 'bg-[#121212]' : 'bg-white')}>
-      {excalidrawData && libraryItems && (
+      {showLoadError ? (
+        <div className="w-full h-full flex items-center justify-center">
+          <div
+            role="alertdialog"
+            className={cn(
+              'max-w-lg rounded-lg border p-6 shadow-lg',
+              theme === 'dark'
+                ? 'bg-[#232329] border-gray-700 text-gray-100'
+                : 'bg-white border-gray-200 text-gray-900',
+            )}
+          >
+            <h2 className="text-lg font-semibold mb-2">
+              🚨 {loadStatus === 'unreadable' ? i18nLoadError.unreadableTitle : i18nLoadError.missingTitle}
+            </h2>
+            <p className="text-sm mb-1 font-mono break-all">{pageName}</p>
+            <p className="text-sm mb-2">
+              {loadStatus === 'unreadable' ? i18nLoadError.unreadableDescription : i18nLoadError.missingDescription}
+            </p>
+            <p className="text-sm mb-4">
+              {loadStatus === 'unreadable' ? i18nLoadError.keepNote : i18nLoadError.missingKeepNote}
+            </p>
+            <p className="text-xs mb-4 opacity-75">
+              {loadStatus === 'unreadable' ? i18nLoadError.openAnywayNote : i18nLoadError.missingOpenAnywayNote}
+            </p>
+            <div className="flex justify-end gap-3">
+              <button
+                autoFocus
+                className="rounded-md px-4 py-2 text-sm font-medium bg-blue-600 text-white hover:bg-blue-700"
+                onClick={() => onClose?.()}
+              >
+                {i18nLoadError.closeButton}
+              </button>
+              <button
+                className="rounded-md px-4 py-2 text-sm font-medium border border-red-500 text-red-600 hover:bg-red-50"
+                onClick={onOpenAnyway}
+              >
+                {i18nLoadError.openAnywayButton}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {!showLoadError && excalidrawData && libraryItems && (
         <Excalidraw
           excalidrawAPI={(api) => setExcalidrawAPI(api)}
           langCode={getLangCode((logseq.settings as unknown as PluginSettings)?.langCode)}

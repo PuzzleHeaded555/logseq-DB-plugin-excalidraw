@@ -87,6 +87,43 @@ export const findJsonBlock = (
   return null
 }
 
+/**
+ * Result of reading a drawing page.
+ * - ok: a block parses as drawing data (JSON with an `elements` array)
+ * - unreadable: no block parses, but a block looks like drawing data (corrupt or changed)
+ * - missing: no block looks like drawing data at all
+ */
+export type DrawingLoadStatus = 'ok' | 'unreadable' | 'missing'
+
+/** Text that looks like stored drawing data, whether or not it parses. Excludes `{{macro}}` blocks. */
+const looksLikeDrawingData = (text: string): boolean => {
+  const body = text
+    .trim()
+    .replace(/^```[^\n]*\n?/, '')
+    .trim()
+  if (body.startsWith('{{')) return false
+  return body.startsWith('{') || text.includes('"elements"')
+}
+
+/** Classify the blocks of a drawing page. Pure function, no Logseq calls. */
+export const classifyDrawingBlocks = (
+  blocks: BlockEntity[] | null | undefined,
+): {
+  status: DrawingLoadStatus
+  found: { block: BlockEntity; data: ExcalidrawData; fenced: boolean } | null
+  unreadableBlock: BlockEntity | null
+} => {
+  const found = findJsonBlock(blocks, isDrawingData)
+  if (found)
+    return {
+      status: 'ok',
+      found: found as { block: BlockEntity; data: ExcalidrawData; fenced: boolean },
+      unreadableBlock: null,
+    }
+  const suspect = flattenBlocks(blocks).find((block) => looksLikeDrawingData(getBlockText(block))) ?? null
+  return { status: suspect ? 'unreadable' : 'missing', found: null, unreadableBlock: suspect }
+}
+
 export const isDbGraph = async (): Promise<boolean> => {
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -203,15 +240,21 @@ export const getExcalidrawInfoFromPage = async (
   rawBlocks: BlockEntity[]
   page: PageEntity | null
   meta: DrawingMeta
+  /** whether the drawing data could be read; when not 'ok', excalidrawData is the empty default */
+  status: DrawingLoadStatus
+  /** the block that looks like drawing data but could not be parsed (status 'unreadable') */
+  unreadableBlock: BlockEntity | null
 }> => {
   const [page, pageBlocks] = await Promise.all([
     logseq.Editor.getPage(srcPage).catch(() => null),
     logseq.Editor.getPageBlocksTree(srcPage),
   ])
-  const found = findJsonBlock(pageBlocks, isDrawingData)
+  const { status, found, unreadableBlock } = classifyDrawingBlocks(pageBlocks)
   const meta = await getDrawingMeta(page, pageBlocks)
   return {
-    excalidrawData: (found?.data as ExcalidrawData) || DEFAULT_EXCALIDRAW_DATA,
+    status,
+    unreadableBlock,
+    excalidrawData: found?.data || DEFAULT_EXCALIDRAW_DATA,
     block: found?.block as BlockEntity,
     fenced: found?.fenced ?? true,
     rawBlocks: pageBlocks,
@@ -220,13 +263,35 @@ export const getExcalidrawInfoFromPage = async (
   }
 }
 
+/** Thrown when a save would overwrite, or write next to, data in a state the user did not confirm. */
+export class UnsafeSaveError extends Error {
+  constructor(public status: DrawingLoadStatus) {
+    super(`Excalidraw: save refused, drawing data status is "${status}"`)
+    this.name = 'UnsafeSaveError'
+  }
+}
+
 /**
  * Save excalidraw data back to its page, keeping the existing storage format.
+ * The page is read again at save time:
+ * - status ok, not confirmed: update the readable block.
+ * - status not ok, confirmed by the user: append a new block; the unreadable block is left unchanged.
+ * - anything else (status changed since the editor opened): refuse with UnsafeSaveError.
  */
-export const saveExcalidrawDataToPage = async (pageName: string, data: Record<string, unknown>) => {
-  const { block, fenced } = await getExcalidrawInfoFromPage(pageName)
-  if (block?.uuid) return logseq.Editor.updateBlock(block.uuid, genBlockData(data, fenced))
-  return logseq.Editor.appendBlockInPage(pageName, genBlockData(data))
+export const saveExcalidrawDataToPage = async (
+  pageName: string,
+  data: Record<string, unknown>,
+  options?: { confirmedNextToUnreadable?: boolean },
+) => {
+  const confirmed = Boolean(options?.confirmedNextToUnreadable)
+  const { status, block, fenced } = await getExcalidrawInfoFromPage(pageName)
+  if (status === 'ok' && !confirmed && block?.uuid) {
+    return logseq.Editor.updateBlock(block.uuid, genBlockData(data, fenced))
+  }
+  if (status !== 'ok' && confirmed) {
+    return logseq.Editor.appendBlockInPage(pageName, genBlockData(data))
+  }
+  throw new UnsafeSaveError(status)
 }
 
 /**
@@ -244,6 +309,21 @@ export const createSVGElement = (svgString: string) => {
   const parser = new DOMParser()
   const svgDoc = parser.parseFromString(svgString, 'image/svg+xml')
   return svgDoc.documentElement
+}
+
+/** Picture shown instead of a drawing preview when the stored data is unreadable or missing */
+export const createLoadErrorSvg = (status: DrawingLoadStatus): SVGSVGElement => {
+  const { common } = getI18N()
+  const text = (status === 'unreadable' ? common.unreadableData : common.missingData)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+  return createSVGElement(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="56" viewBox="0 0 400 56">` +
+      `<rect x="1" y="1" width="398" height="54" rx="6" fill="#fff5f5" stroke="#e03131" stroke-width="2"/>` +
+      `<text x="16" y="34" font-family="sans-serif" font-size="15" fill="#c92a2a">🚨 ${text}</text>` +
+      `</svg>`,
+  ) as unknown as SVGSVGElement
 }
 
 /**

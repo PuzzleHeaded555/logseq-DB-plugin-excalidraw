@@ -2,7 +2,7 @@ import { exportToSvg } from '@excalidraw/excalidraw'
 
 import type { Theme } from '@/components/Editor'
 import { NEW_FILE_EXCALIDRAW_DATA } from '@/lib/constants'
-import { getBlockText, getExcalidrawInfoFromPage, getPageDisplayName } from '@/lib/utils'
+import { createLoadErrorSvg, getBlockText, getExcalidrawInfoFromPage, getPageDisplayName } from '@/lib/utils'
 import getI18N from '@/locales'
 import type { ExcalidrawData } from '@/type'
 
@@ -61,13 +61,7 @@ const persistWidth = async (blockUuid: string, pageName: string, width: number |
 /**
  * Drag handle on the right edge, like Logseq image resizing. Double click resets to natural size.
  */
-const attachResizer = (
-  containerId: string,
-  blockUuid: string,
-  pageName: string,
-  width: number | null,
-  attempt = 0,
-) => {
+const attachResizer = (containerId: string, blockUuid: string, pageName: string, width: number | null, attempt = 0) => {
   const doc = parent.document
   const container = doc.getElementById(containerId) as HTMLElement | null
   const handle = container?.querySelector<HTMLElement>('.excalidraw-resize-handle')
@@ -146,8 +140,8 @@ const bootRenderBlockImage = () => {
         })
       }
       // get excalidraw data
-      const { excalidrawData, block, meta } = await getExcalidrawInfoFromPage(pageName)
-      if (!block && !meta.isDrawing) {
+      const { excalidrawData, meta, status } = await getExcalidrawInfoFromPage(pageName)
+      if (status === 'missing' && !meta.isDrawing) {
         return logseq.provideUI({
           key: `excalidraw-${slot}`,
           slot,
@@ -165,21 +159,25 @@ const bootRenderBlockImage = () => {
       const isNewFile = elements?.length === 0 && appState === undefined
       const theme = await logseq.App.getStateFromStore<Theme>('ui/theme')
 
-      const svg = await exportToSvg(
-        isNewFile
-          ? {
-              ...NEW_FILE_EXCALIDRAW_DATA,
-              appState: { exportWithDarkMode: theme === 'dark' },
-            }
-          : {
-              elements,
-              appState: {
-                ...(appState ?? {}),
-                exportWithDarkMode: theme === 'dark',
-              },
-              files,
-            },
-      )
+      // unreadable or missing data: show an error picture, keep the toolbar so the editor can be opened
+      const svg =
+        status !== 'ok'
+          ? createLoadErrorSvg(status)
+          : await exportToSvg(
+              isNewFile
+                ? {
+                    ...NEW_FILE_EXCALIDRAW_DATA,
+                    appState: { exportWithDarkMode: theme === 'dark' },
+                  }
+                : {
+                    elements,
+                    appState: {
+                      ...(appState ?? {}),
+                      exportWithDarkMode: theme === 'dark',
+                    },
+                    files,
+                  },
+            )
 
       const pageTitle = escapeHtml(getPageDisplayName(page) || pageName)
       const showTitle = escapeHtml(meta.alias || '') || pageTitle

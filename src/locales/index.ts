@@ -1,4 +1,5 @@
 import type { Language } from '@excalidraw/excalidraw/types/i18n'
+import { merge } from 'lodash-es'
 
 import { getLangCode } from '@/lib/utils'
 import type { PluginSettings } from '@/type'
@@ -15,16 +16,20 @@ export const DEFAULT_LANGUAGE: Language = { code: 'en', label: 'English' }
  */
 export const LANGUAGES = [DEFAULT_LANGUAGE].concat([{ code: 'zh-CN', label: '简体中文' }])
 
-const i18nData = {
+export type I18N = typeof en
+
+type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] }
+/** A translation may omit keys; missing keys fall back to English */
+export type PartialI18N = DeepPartial<I18N>
+
+const i18nData: Record<string, PartialI18N> = {
   en,
   'zh-CN': zhCN,
 }
 
-export type I18N = typeof en
-
-const getI18N = () => {
-  const i18n: I18N = i18nData[getLangCode((logseq.settings as unknown as PluginSettings).langCode)]
-  return i18n
+const getI18N = (): I18N => {
+  const translation = i18nData[getLangCode((logseq.settings as unknown as PluginSettings)?.langCode)] ?? {}
+  return merge({}, en, translation)
 }
 
 export default getI18N

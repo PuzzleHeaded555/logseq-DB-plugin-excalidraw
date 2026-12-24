@@ -1,6 +1,6 @@
-import type { I18N } from '.'
+import type { PartialI18N } from '.'
 
-const zhCN: I18N = {
+const zhCN: PartialI18N = {
   settings: {
     langCode: {
       title: '语言',
